@@ -3,6 +3,30 @@ Goodload Load Tester
 User friendly and extensible library for automated load testing!
 
 
+## Failure reports
+
+The SQLite sink records the first failure of each action iteration in
+`action_report.error_message`. Successful iterations have a null message.
+A failed child also marks its parent as failed. Unnamed checks appear as
+`(unnamed)` and still have distinct step IDs. Each step has its own
+denominator, so avoid adding group and child counts together.
+
+To see failure counts and percentages of all attempts for each step, run
+the following query against the generated SQLite report.
+
+```sql
+SELECT m.step_name, s.step_id, s.error_message, s.failure_count, s.failure_percentage
+FROM action_error_summary s
+LEFT JOIN action_metadata m ON m.step_id = s.step_id;
+```
+
+Checks report `Check failed`. Exceptions use their type by default, or the
+cause type for a wrapped `ExecutionFailedException`. DSL authors can override
+`ExecutionFailedException.getReportMessage()` to return a stable label such as
+`FTP timeout`. Keep request data, credentials and unique identifiers out of
+the label. Keep the step order and names stable across runners so iterations
+can be grouped under their registered step IDs.
+
 ## How To Contribute
 ### Bugs, Issues and Feature Requests
 If you have discovered a bug, or want a new feature to be included, create an issue on Github under the project repository.

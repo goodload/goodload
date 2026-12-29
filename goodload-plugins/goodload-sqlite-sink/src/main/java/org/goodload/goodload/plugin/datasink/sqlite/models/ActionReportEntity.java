@@ -69,11 +69,15 @@ public class ActionReportEntity implements Persistable<String>, Serializable {
     @NotNull
     private Boolean endedNormally;
 
+    @Column(name = "error_message")
+    private String errorMessage;
+
     public static ActionReportEntity fromAction(ActionReport actionReport) {
         var entity = new ActionReportEntity();
         entity.setId(UUID.randomUUID().toString());
         entity.setStepId(actionReport.getStepId());
         entity.setEndedNormally(actionReport.isEndedNormally());
+        entity.setErrorMessage(actionReport.getErrorMessage());
         entity.setIterationIndex(actionReport.getIterationIndex());
         entity.setStartTimestampInMillis(actionReport.getStartTimestampInMillis());
         entity.setEndTimestampInMillis(actionReport.getEndTimestampInMillis());

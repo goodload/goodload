@@ -28,11 +28,24 @@ CREATE TABLE action_report
     id                        varchar(255) not null,
     end_timestamp_in_millis   bigint       not null,
     ended_normally            boolean      not null,
+    error_message             text,
     iteration_index           integer      not null,
     start_timestamp_in_millis bigint       not null,
     step_id                   varchar(255) not null,
     primary key (id)
 );
+-- Count each failure reason against all attempts of the same step.
+CREATE VIEW action_error_summary AS
+SELECT step_id, error_message, count(*) AS failure_count,
+       100.0 * count(*) / max(attempts) AS failure_percentage
+FROM (
+    SELECT step_id, error_message, ended_normally,
+           count(*) OVER (PARTITION BY step_id) AS attempts
+    FROM action_report
+)
+WHERE ended_normally = 0
+GROUP BY step_id, error_message;
+
 CREATE TABLE simulation_metadata
 (
     simulation_id   varchar(255) not null,
