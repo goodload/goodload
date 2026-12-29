@@ -36,6 +36,18 @@ public class ActionReport extends Report {
      */
     private int iterationIndex;
 
+    private String errorMessage;
+
+    /**
+     * Retain the first failure so each action iteration counts only once.
+     */
+    public void fail(String message) {
+        if (isEndedNormally()) {
+            errorMessage = message == null || message.isBlank() ? "Execution failed" : message;
+            setEndedNormally(false);
+        }
+    }
+
     public ActionReport(String actionId) {
         super(actionId);
     }

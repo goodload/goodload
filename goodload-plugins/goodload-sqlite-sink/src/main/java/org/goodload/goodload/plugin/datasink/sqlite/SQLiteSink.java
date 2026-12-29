@@ -59,7 +59,8 @@ public class SQLiteSink extends Sink {
 
     private StepSkeletonEntity mapStepDataToEntity(StepSkeletonData stepSkeletonData, String simulationId, String parentStepId) {
         var entity = new StepSkeletonEntity();
-        entity.setStepName(stepSkeletonData.getStepName());
+        // The DSL permits unnamed checks, but SQLite requires a display name.
+        entity.setStepName(stepSkeletonData.getStepName() == null ? "(unnamed)" : stepSkeletonData.getStepName());
         entity.setStepId(stepSkeletonData.getStepId());
         entity.setSimulationId(simulationId);
         entity.setParentStepId(parentStepId);

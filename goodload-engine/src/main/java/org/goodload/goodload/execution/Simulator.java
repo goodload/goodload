@@ -133,7 +133,8 @@ public class Simulator {
                         simulationClass,
                         actionReportPublisher,
                         holdForMillis,
-                        userArgs);
+                        userArgs,
+                        simulationMetadata);
                 runners.add(runner);
             }
 
@@ -178,7 +179,7 @@ public class Simulator {
 //                simulationEndTime - simulationStartTime);
     }
 
-    private static SimulationTree prepareSimulationMetadata(Simulation simulationInstance) {
+    static SimulationTree prepareSimulationMetadata(Simulation simulationInstance) {
         var simulationTree = new SimulationTree();
         simulationTree.setSimulationId(UUID.randomUUID().toString());
         simulationTree.setSimulationName(simulationInstance.getClass().getCanonicalName());
@@ -194,7 +195,7 @@ public class Simulator {
         return simulationTree;
     }
 
-    private static StepSkeletonData mapActionToStepSkeletonData(Action sourceAction) {
+    static StepSkeletonData mapActionToStepSkeletonData(Action sourceAction) {
         var subSteps = sourceAction
                 .getExecutionSequence()
                 .stream()

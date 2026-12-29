@@ -25,6 +25,14 @@ package org.goodload.goodload.core.exceptions;
  */
 public class ExecutionFailedException extends RuntimeException {
     /**
+     * Stable failure category for the report. DSLs may override this to
+     * provide a safe description without request data or exception details.
+     */
+    public String getReportMessage() {
+        return (getCause() == null ? this : getCause()).getClass().getSimpleName();
+    }
+
+    /**
      * @since 1.0
      */
     public ExecutionFailedException() {

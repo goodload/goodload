@@ -17,14 +17,18 @@
 package org.goodload.goodload.execution;
 
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.goodload.goodload.core.exceptions.ExecutionFailedException;
 import org.goodload.goodload.dsl.*;
 import org.goodload.goodload.exceptions.CheckFailedException;
 import org.goodload.goodload.internal.Util;
 import org.goodload.goodload.reporting.data.ActionReport;
+import org.goodload.goodload.reporting.data.SimulationTree;
+import org.goodload.goodload.reporting.data.StepSkeletonData;
 import org.goodload.goodload.userconfig.SimulationConfiguration;
 import org.goodload.goodload.userconfig.UserArgs;
 
+import java.util.Iterator;
+import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.SubmissionPublisher;
 
@@ -64,7 +68,9 @@ class SimulationRunner implements Callable<Void> {
     /**
      * The ID of the current runner.
      */
-    private final int runnerId;
+    private final String runnerId;
+
+    private final SimulationTree simulationMetadata;
 
     /**
      * For how many milliseconds should the simulation execute.
@@ -93,6 +99,7 @@ class SimulationRunner implements Callable<Void> {
      *                         the {@link Simulator} might want to override the value if
      *                         the value exceeds the maxHoldFor value.
      * @param userArgs         The options set by the user either from command line or parsed from the config file.
+     * @param simulationMetadata Shared IDs for the steps registered with the report sink.
      */
     SimulationRunner(
             int runnerId,
@@ -101,12 +108,14 @@ class SimulationRunner implements Callable<Void> {
             Class<? extends Simulation> simulationClass,
             SubmissionPublisher<ActionReport> actionReportSubmissionPublisher,
             long holdForMillis,
-            UserArgs userArgs) {
+            UserArgs userArgs,
+            SimulationTree simulationMetadata) {
+        this.simulationMetadata = simulationMetadata;
         this.runAfterMillis = runAfterMillis;
         this.simulationConfig = simulationConfig;
         this.simulationClass = simulationClass;
         this.actionReportSubmissionPublisher = actionReportSubmissionPublisher;
-        this.runnerId = runnerId;
+        this.runnerId = String.valueOf(runnerId);
         this.holdForMillis = holdForMillis;
         this.userArgs = userArgs;
 
@@ -120,8 +129,6 @@ class SimulationRunner implements Callable<Void> {
         try {
             Thread.sleep(runAfterMillis);
 
-            final var runnerIdStr = String.valueOf(runnerId);
-
             long startTimestamp = Util.currentTimestamp();
             // Time after which no iterations will be started
             long endIterationsWhenTimestamp = startTimestamp + holdForMillis;
@@ -131,12 +138,11 @@ class SimulationRunner implements Callable<Void> {
             simulation.beforeSimulation();
 
             var scenarios = simulation.init();
+            var scenarioSteps = simulationMetadata.getSteps().iterator();
 
             // Sequentially execute all scenarios in the given simulation
             for (var currentScenario : scenarios) {
-                var scenarioReport = new ActionReport(currentScenario.getId());
-                scenarioReport.setRunnerId(runnerIdStr);
-                scenarioReport.setStartTimestampInMillis(Util.currentTimestamp());
+                var scenarioStep = matchingStep(currentScenario, scenarioSteps);
 
                 simulation.beforeEachScenario(currentScenario.getName());
 
@@ -154,10 +160,7 @@ class SimulationRunner implements Callable<Void> {
                     var session = new Session();
                     session.setCustomConfigurationProperties(userArgs.getYamlConfiguration().getCustom());
 
-                    var iterationCompletedNormally = execute(session, currentScenario, runnerIdStr, iterationIndex);
-                    if (iterationCompletedNormally) {
-                        scenarioReport.setEndedNormally(false);
-                    }
+                    execute(session, currentScenario, scenarioStep, iterationIndex);
 
                     simulation.afterEachIteration(currentScenario.getName(), iterationIndex);
 
@@ -180,23 +183,44 @@ class SimulationRunner implements Callable<Void> {
         return null;
     }
 
+    // Each runner creates new actions with random IDs. Match the registered
+    // tree by position and name. A different runtime step must not be counted
+    // against an unrelated step in the original simulation.
+    private static StepSkeletonData matchingStep(Action action, Iterator<StepSkeletonData> steps) {
+        if (steps.hasNext()) {
+            var step = steps.next();
+            if (Objects.equals(step.getStepName(), action.getName())) {
+                return step;
+            }
+        }
+        return Simulator.mapActionToStepSkeletonData(action);
+    }
+
     /**
      * Execute all the steps in the given action recursively and generate report.
      *
      * @param session        The session object holding information about current iteration.
      * @param action         The action whose steps are to be executed.
-     * @param runnerId       The id of the current runner.
+     * @param metadata       The registered step, shared across runner instances.
      * @param iterationIndex The iteration in which this action is getting executed.
-     * @return true if the execution completed successfully, false if execution of this or any of the substeps failed.
+     * @return the completed report, including the first failure of any nested step.
      */
-    private boolean execute(Session session, Action action, String runnerId, int iterationIndex) {
-        var actionReport = new ActionReport(action.getId());
+    private ActionReport execute(Session session, Action action, StepSkeletonData metadata, int iterationIndex) {
+        var actionReport = new ActionReport(metadata.getStepId());
+        actionReport.setStepName(action.getName());
         actionReport.setIterationIndex(iterationIndex);
         actionReport.setRunnerId(runnerId);
-        long actionStartTimestamp = Util.currentTimestamp();
-        actionReport.setStartTimestampInMillis(actionStartTimestamp);
+        actionReport.setStartTimestampInMillis(Util.currentTimestamp());
 
-        action.getExecutionSequence().forEach((step -> {
+        var children = metadata.getSubSteps().iterator();
+        for (var step : action.getExecutionSequence()) {
+            if (step instanceof Action nestedAction) {
+                var child = execute(session, nestedAction, matchingStep(nestedAction, children), iterationIndex);
+                if (!child.isEndedNormally()) {
+                    actionReport.fail(child.getErrorMessage());
+                }
+                continue;
+            }
             try {
                 if (step instanceof Check check) {
                     if (!check.condition(session)) {
@@ -204,27 +228,28 @@ class SimulationRunner implements Callable<Void> {
                     }
                 } else if (step instanceof Executable executable) {
                     executable.function(session);
-                } else if (step instanceof Action nestedAction) {
-
-                    var nestedActionCompletedNormally = execute(session, nestedAction, runnerId, iterationIndex);
-
-                    if (nestedActionCompletedNormally) {
-                        actionReport.setEndedNormally(false);
-                    }
                 }
-            } catch (CheckFailedException e) {
-                actionReport.setEndedNormally(false);
             } catch (Exception e) {
-                log.debug("Error occurred in step {}: {}", actionReport.getStepName(), ExceptionUtils.getStackTrace(e));
-                actionReport.setEndedNormally(false);
+                actionReport.fail(reportMessage(e));
             }
-        }));
+        }
         actionReport.setEndTimestampInMillis(Util.currentTimestamp());
 
         actionReportSubmissionPublisher.submit(actionReport);
         log.trace("{}: Submitted action report {}", tag, actionReport);
 
-        return actionReport.isEndedNormally();
+        return actionReport;
+    }
+
+    private static String reportMessage(Exception failure) {
+        if (failure instanceof CheckFailedException) {
+            return "Check failed";
+        }
+        if (failure instanceof ExecutionFailedException executionFailure) {
+            return executionFailure.getReportMessage();
+        }
+        // Exception text can contain request data, credentials or unique IDs.
+        return failure.getClass().getSimpleName();
     }
 
     /**
